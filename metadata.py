@@ -155,6 +155,11 @@ TEAMS_METADATA = {
         "url": "https://www.football.co.il/hapoel-ramat-gan/",
         "logo": "https://static.football.co.il/wp-content/themes/kingclub-theme/images/teams/4551.png",
     },
+    'הפועל רעננה': {
+        "name": "Hapoel Raanana",
+        "url": "https://www.football.co.il/hapoel-raanana/",
+        "logo": "https://www.football.org.il/ImageServer/GetImage.ashx?type=2&id=565644",
+    },
     "אושר כהן": {
         "name": "Osher Cohen",
         "url": "https://youtube.com/user/OfficialOsherCohen",
