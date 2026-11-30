@@ -4,7 +4,6 @@
 import datetime
 import hashlib
 import os
-import re
 from pathlib import Path
 from random import choice
 from types import SimpleNamespace
@@ -34,6 +33,7 @@ class WebScrape:
         self.url = "https://www.haifa-stadium.co.il/לוח_המשחקים_באצטדיון"
         self.soup = None
         self.absolute_path = Path(__file__).resolve().parent
+        self.conn_err = False
 
     @staticmethod
     def parse_date_string(date_str):
@@ -59,50 +59,92 @@ class WebScrape:
         return None
 
     def scrape(self):
+        self.conn_err = False
+        self.soup = None
         try:
             response = requests.get(self.url, headers=random_ua(), timeout=60)
             response.raise_for_status()
 
             self.soup = BeautifulSoup(response.text, "html5lib")
         except requests.exceptions.HTTPError as err:
+            self.conn_err = True
             logger.error(f"HTTPError: {err}")
             return f"<pre>{str(err)}</pre>"
         except requests.exceptions.ConnectionError as err:
             self.conn_err = True
             logger.error(f"ConnectionError: {err}")
             return f"<pre>{str(err)}</pre>"
+        except requests.exceptions.RequestException as err:
+            self.conn_err = True
+            logger.error(f"RequestException: {err}")
+            return f"<pre>{str(err)}</pre>"
 
         games_list = []
-        class_regex = re.compile(
-            r"elementor-element-[a-z0-9]{7}.*elementor-widget-text-editor"
-        )
+        seen = set()
 
         if self.soup:
-            result = self.soup.find_all("div", {"class": class_regex})
-            for div in result:
-                container = div.find("div", class_="elementor-widget-container") or div
-                text = container.get_text(separator=" ").strip("\t\r\n ")
-                text = " ".join(text.split())
-                if text:
-                    games_list.append(text)
+            for grid in self.soup.find_all("div", class_="somt-grid"):
+                if "is-archive" in grid.get("class", []):
+                    continue
 
-        if len(games_list) < 2:
+                for card in grid.find_all("article", class_="somt-card"):
+                    if "somt-status-finished" in card.get("class", []):
+                        continue
+
+                    league = ""
+                    for selector in (".somt-subtitle", ".somt-badge"):
+                        el = card.select_one(selector)
+                        if el:
+                            text = " ".join(el.get_text(separator=" ").split())
+                            if text:
+                                league = text
+                                break
+
+                    home_el = card.select_one(".somt-home")
+                    away_el = card.select_one(".somt-away")
+                    home_team = (
+                        " ".join(home_el.get_text(separator=" ").split())
+                        if home_el
+                        else ""
+                    )
+                    guest_team = (
+                        " ".join(away_el.get_text(separator=" ").split())
+                        if away_el
+                        else ""
+                    )
+
+                    meta_items = [
+                        " ".join(item.get_text(separator=" ").split())
+                        for item in card.select(".somt-meta-item")
+                    ]
+                    date_time = " ".join(m for m in meta_items if m)
+
+                    if not (home_team and guest_team and date_time):
+                        continue
+
+                    dedup_key = (home_team, guest_team, date_time)
+                    if dedup_key in seen:
+                        continue
+                    seen.add(dedup_key)
+
+                    games_list.append((league, home_team, date_time, guest_team))
+
+        if not games_list:
             msg = "List returned empty, no games today?"
             logger.warning(msg)
             return f"<pre>{msg}</pre>"
 
-        # https://stackoverflow.com/a/44104805/3399402
         games = {
-            "game_{}".format(count): element
-            for count, element in enumerate(zip(*[iter(games_list)] * 4), 1)
+            f"game_{count}": game
+            for count, game in enumerate(games_list, 1)
         }
         return games
 
     def decorate_game_data(self, scraped):
         if isinstance(scraped, str):
             if not self.conn_err:
-                gen_static_page({})
-            return scraped
+                gen_static_page(db.get_all_db_entries())
+            return scraped, None
 
         arr_obj = []
         game_id = None
